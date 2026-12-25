@@ -220,5 +220,5 @@ RESULT: 500.0 m
 
 - **Asim Nawaz**
 - **Arslan Ahmed Khan**
-- **Abdul Haseeb** 
-  BS Computer Science — COMSATS University Islamabad, Abbottabad Campus
+- **Abdul Haseeb**  
+BS Computer Science — COMSATS University Islamabad, Abbottabad Campus
