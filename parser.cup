@@ -1,0 +1,463 @@
+import java_cup.runtime.*;
+import java.util.HashMap;
+
+parser code {:
+    static class SymbolInfo {
+        String name, type, dimension, unit;
+        double value;
+        boolean isConst;
+        SymbolInfo(String name, String type, String dimension, String unit, double value, boolean isConst) {
+            this.name = name; this.type = type; this.dimension = dimension;
+            this.unit = unit; this.value = value; this.isConst = isConst;
+        }
+    }
+
+    static class UnitInfo {
+        String dimension;
+        double toBase;
+        UnitInfo(String dimension, double toBase) {
+            this.dimension = dimension; this.toBase = toBase;
+        }
+    }
+
+    static class ExprResult {
+        double value;
+        String unit, dimension;
+        boolean isValid;
+        ExprResult(double value, String unit, String dimension, boolean isValid) {
+            this.value = value; this.unit = unit; this.dimension = dimension; this.isValid = isValid;
+        }
+    }
+
+    HashMap<String, SymbolInfo> symTable = new HashMap<>();
+    HashMap<String, UnitInfo> unitTable = new HashMap<>();
+    HashMap<String, String> typeDim = new HashMap<>();
+
+    {
+        typeDim.put("length", "L");
+        typeDim.put("mass", "M");
+        typeDim.put("time", "T");
+        typeDim.put("temperature", "TEMP");
+        typeDim.put("area", "L2");
+        typeDim.put("volume", "L3");
+        typeDim.put("speed", "L/T");
+        typeDim.put("acceleration", "L/T2");
+        typeDim.put("force", "M*L/T2");
+        typeDim.put("energy", "M*L2/T2");
+        typeDim.put("pressure", "M/L*T2");
+        typeDim.put("power", "M*L2/T3");
+
+        unitTable.put("mm", new UnitInfo("L", 0.001));
+        unitTable.put("cm", new UnitInfo("L", 0.01));
+        unitTable.put("m", new UnitInfo("L", 1.0));
+        unitTable.put("km", new UnitInfo("L", 1000.0));
+
+        unitTable.put("g", new UnitInfo("M", 0.001));
+        unitTable.put("kg", new UnitInfo("M", 1.0));
+
+        unitTable.put("ms", new UnitInfo("T", 0.001));
+        unitTable.put("s", new UnitInfo("T", 1.0));
+        unitTable.put("min", new UnitInfo("T", 60.0));
+        unitTable.put("h", new UnitInfo("T", 3600.0));
+
+        unitTable.put("C", new UnitInfo("TEMP", 1.0));
+        unitTable.put("K", new UnitInfo("TEMP", 1.0));
+        unitTable.put("F", new UnitInfo("TEMP", 1.0));
+
+        unitTable.put("cm2", new UnitInfo("L2", 0.0001));
+        unitTable.put("m2", new UnitInfo("L2", 1.0));
+        unitTable.put("km2", new UnitInfo("L2", 1000000.0));
+
+        unitTable.put("cm3", new UnitInfo("L3", 0.000001));
+        unitTable.put("m3", new UnitInfo("L3", 1.0));
+        unitTable.put("km3", new UnitInfo("L3", 1000000000.0));
+
+        unitTable.put("m/s", new UnitInfo("L/T", 1.0));
+        unitTable.put("km/h", new UnitInfo("L/T", 1.0 / 3.6));
+        unitTable.put("m/s2", new UnitInfo("L/T2", 1.0));
+        unitTable.put("N", new UnitInfo("M*L/T2", 1.0));
+        unitTable.put("kg*m/s2", new UnitInfo("M*L/T2", 1.0));
+        unitTable.put("kg/m3", new UnitInfo("M/L3", 1.0));
+        unitTable.put("J", new UnitInfo("M*L2/T2", 1.0));
+        unitTable.put("Pa", new UnitInfo("M/L*T2", 1.0));
+        unitTable.put("W", new UnitInfo("M*L2/T3", 1.0));
+    }
+:};
+
+terminal String ID, NO, UNIT;
+
+terminal LENGTH, MASS, TIME, TEMPERATURE, AREA, VOLUME, SPEED, ACCELERATION, FORCE, ENERGY, PRESSURE, POWER;
+terminal SHOW, IN, CONVERT, TO, INPUT, IF, ELSE, FUNCTION, RETURN, CONST;
+
+terminal PLUS, MINUS, MUL, DIV, MOD, POW;        
+terminal INCR, DECR;                                
+terminal GT, LT, GTEQ, LTEQ, EQEQ, NOTEQ;            
+terminal AND, OR, NOT;                            
+terminal ASSIGN, PLUSEQ, MINUSEQ, MULEQ, DIVEQ, MODEQ, POWEQ;  
+terminal QUESTION, COLON;                      
+terminal UMINUS;   
+
+terminal LPAREN, RPAREN, LBRACE, RBRACE, SEMICOLON, COMMA;
+
+non terminal program, statement_list, statement;
+non terminal declaration, const_decl, assignment, expression_stmt;
+non terminal show_stmt, convert_stmt, input_stmt, if_stmt, function_decl, return_stmt;
+non terminal block, parameters, parameter_list, arg_list;
+non terminal String quantity_type, assign_op;
+non terminal ExprResult expression, factor, quantity;
+
+precedence right QUESTION, COLON;                   
+precedence left OR;                                  
+precedence left AND;                                 
+precedence left EQEQ, NOTEQ;                        
+precedence left GT, LT, GTEQ, LTEQ;                  
+precedence left PLUS, MINUS;                      
+precedence left MUL, DIV, MOD;                       
+precedence right NOT, UMINUS;                
+precedence right POW;                              
+
+start with program;
+
+program ::= statement_list
+{:
+    System.out.println("--- Symbol Table ---");
+    for (SymbolInfo s : symTable.values()) {
+        System.out.println(s.name + " | " + s.type + " | " + s.value + " " + s.unit + " | " + s.dimension + " | const=" + s.isConst);
+    }
+:} ;
+
+statement_list ::= statement_list statement
+                 | statement
+                 ;
+
+statement ::= declaration | const_decl | assignment | expression_stmt | show_stmt | convert_stmt | input_stmt | if_stmt | function_decl | return_stmt ;
+
+declaration ::= quantity_type:t ID:id ASSIGN expression:e SEMICOLON
+{:
+    if (e != null && e.isValid) {
+        if (symTable.containsKey(id)) {
+            System.out.println("Semantic Error: Variable '" + id + "' already declared.");
+        } else if (!typeDim.get(t).equals(e.dimension)) {
+            System.out.println("Semantic Error: Cannot assign " + e.dimension + " to " + t + " '" + id + "'.");
+        } else {
+            symTable.put(id, new SymbolInfo(id, t, e.dimension, e.unit, e.value, false));
+        }
+    }
+:} ;
+
+const_decl ::= CONST ID:id ASSIGN expression:e SEMICOLON
+{:
+    if (e != null && e.isValid) {
+        if (symTable.containsKey(id)) {
+            System.out.println("Semantic Error: Constant '" + id + "' already declared.");
+        } else {
+            symTable.put(id, new SymbolInfo(id, "const", e.dimension, e.unit, e.value, true));
+        }
+    }
+:} ;
+
+assignment ::= ID:id assign_op:op expression:e SEMICOLON
+{:
+    if (e != null && e.isValid) {
+        if (!symTable.containsKey(id)) {
+            System.out.println("Semantic Error: Undeclared variable '" + id + "'.");
+        } else {
+            SymbolInfo info = symTable.get(id);
+            if (info.isConst) {
+                System.out.println("Semantic Error: Cannot reassign constant '" + id + "'.");
+            } else if (!info.dimension.equals(e.dimension)) {
+                System.out.println("Semantic Error: Unit " + e.unit + " does not match " + info.type + " '" + id + "'.");
+            } else {
+                double convertedVal = e.value;
+                if (!e.unit.equals(info.unit)) {
+                    convertedVal = (e.value * unitTable.get(e.unit).toBase) / unitTable.get(info.unit).toBase;
+                }
+                info.value = convertedVal;
+            }
+        }
+    }
+:} ;
+
+assign_op ::= ASSIGN   {: RESULT = "="; :}
+            | PLUSEQ   {: RESULT = "+="; :}
+            | MINUSEQ  {: RESULT = "-="; :}
+            | MULEQ    {: RESULT = "*="; :}
+            | DIVEQ    {: RESULT = "/="; :}
+            | MODEQ    {: RESULT = "%="; :}
+            | POWEQ    {: RESULT = "^="; :} ;
+
+expression_stmt ::= expression SEMICOLON ;
+
+show_stmt ::= SHOW expression:e SEMICOLON
+{:
+    if (e != null && e.isValid) {
+        System.out.println("RESULT: " + e.value + " " + e.unit);
+    }
+:}
+| SHOW expression:e IN UNIT:u SEMICOLON
+{:
+    if (e != null && e.isValid) {
+        UnitInfo target = unitTable.get(u);
+        if (target == null || !e.dimension.equals(target.dimension)) {
+            System.out.println("Semantic Error: " + e.unit + " cannot be converted to " + u);
+        } else {
+            double outVal = e.value;
+            if (!e.unit.equals(u)) {
+                if (e.dimension.equals("TEMP")) {
+                    double c = e.value;
+                    if (e.unit.equals("K")) c = e.value - 273.15;
+                    else if (e.unit.equals("F")) c = (e.value - 32.0) * 5.0 / 9.0;
+                    if (u.equals("K")) outVal = c + 273.15;
+                    else if (u.equals("F")) outVal = (c * 9.0 / 5.0) + 32.0;
+                    else outVal = c;
+                } else {
+                    outVal = (e.value * unitTable.get(e.unit).toBase) / target.toBase;
+                }
+            }
+            System.out.println("RESULT: " + outVal + " " + u);
+        }
+    }
+:} ;
+
+convert_stmt ::= CONVERT ID:id TO UNIT:u SEMICOLON
+{:
+    if (!symTable.containsKey(id)) {
+        System.out.println("Semantic Error: Undeclared variable '" + id + "'.");
+    } else {
+        SymbolInfo s = symTable.get(id);
+        UnitInfo target = unitTable.get(u);
+        if (target == null || !s.dimension.equals(target.dimension)) {
+            System.out.println("Semantic Error: " + s.unit + " cannot be converted to " + u);
+        } else {
+            double outVal = s.value;
+            if (!s.unit.equals(u)) {
+                if (s.dimension.equals("TEMP")) {
+                    double c = s.value;
+                    if (s.unit.equals("K")) c = s.value - 273.15;
+                    else if (s.unit.equals("F")) c = (s.value - 32.0) * 5.0 / 9.0;
+                    if (u.equals("K")) outVal = c + 273.15;
+                    else if (u.equals("F")) outVal = (c * 9.0 / 5.0) + 32.0;
+                    else outVal = c;
+                } else {
+                    outVal = (s.value * unitTable.get(s.unit).toBase) / target.toBase;
+                }
+            }
+            s.value = outVal;
+            s.unit = u;
+            System.out.println("Converted " + id + ": " + s.value + " " + s.unit);
+        }
+    }
+:} ;
+
+input_stmt ::= INPUT quantity_type:t ID:id SEMICOLON
+{:
+    String dim = typeDim.get(t);
+    String defaultUnit = t.equals("length") ? "m" : t.equals("mass") ? "kg" : t.equals("time") ? "s" : "";
+    symTable.put(id, new SymbolInfo(id, t, dim, defaultUnit, 0, false));
+:} ;
+
+if_stmt ::= IF LPAREN expression RPAREN block
+          | IF LPAREN expression RPAREN block ELSE block ;
+
+function_decl ::= FUNCTION ID LPAREN parameters RPAREN block ;
+
+parameters ::= parameter_list | /* empty */ ;
+
+parameter_list ::= quantity_type ID | parameter_list COMMA quantity_type ID ;
+
+arg_list ::= expression | arg_list COMMA expression ;
+
+return_stmt ::= RETURN expression SEMICOLON ;
+
+block ::= LBRACE statement_list RBRACE | LBRACE RBRACE ;
+
+quantity_type ::= LENGTH       {: RESULT = "length"; :}
+                | MASS         {: RESULT = "mass"; :}
+                | TIME         {: RESULT = "time"; :}
+                | TEMPERATURE  {: RESULT = "temperature"; :}
+                | AREA         {: RESULT = "area"; :}
+                | VOLUME       {: RESULT = "volume"; :}
+                | SPEED        {: RESULT = "speed"; :}
+                | ACCELERATION {: RESULT = "acceleration"; :}
+                | FORCE        {: RESULT = "force"; :}
+                | ENERGY       {: RESULT = "energy"; :}
+                | PRESSURE     {: RESULT = "pressure"; :}
+                | POWER        {: RESULT = "power"; :} ;
+
+expression ::= factor:f {: RESULT = f; :}
+
+| expression:l1 PLUS expression:l2
+{:
+    if (!l1.isValid || !l2.isValid) {
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else if (!l1.dimension.equals(l2.dimension)) {
+        System.out.println("Semantic Error: Cannot add " + l1.dimension + " and " + l2.dimension);
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else {
+        double rVal = l2.value;
+        if (!l1.unit.equals(l2.unit)) {
+            rVal = (l2.value * unitTable.get(l2.unit).toBase) / unitTable.get(l1.unit).toBase;
+        }
+        RESULT = new ExprResult(l1.value + rVal, l1.unit, l1.dimension, true);
+    }
+:}
+
+| expression:l1 MINUS expression:l2
+{:
+    if (!l1.isValid || !l2.isValid) {
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else if (!l1.dimension.equals(l2.dimension)) {
+        System.out.println("Semantic Error: Cannot subtract " + l1.dimension + " and " + l2.dimension);
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else {
+        double rVal = l2.value;
+        if (!l1.unit.equals(l2.unit)) {
+            rVal = (l2.value * unitTable.get(l2.unit).toBase) / unitTable.get(l1.unit).toBase;
+        }
+        RESULT = new ExprResult(l1.value - rVal, l1.unit, l1.dimension, true);
+    }
+:}
+
+| expression:l1 MUL expression:l2
+{:
+    if (!l1.isValid || !l2.isValid) {
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else {
+        double v1 = l1.value * unitTable.get(l1.unit).toBase;
+        double v2 = l2.value * unitTable.get(l2.unit).toBase;
+        String d1 = l1.dimension, d2 = l2.dimension;
+        if (d1.equals("L") && d2.equals("L")) RESULT = new ExprResult(v1 * v2, "m2", "L2", true);
+        else if ((d1.equals("L2") && d2.equals("L")) || (d1.equals("L") && d2.equals("L2"))) RESULT = new ExprResult(v1 * v2, "m3", "L3", true);
+        else if ((d1.equals("M") && d2.equals("L/T2")) || (d1.equals("L/T2") && d2.equals("M"))) RESULT = new ExprResult(v1 * v2, "N", "M*L/T2", true);
+        else if ((d1.equals("M*L/T2") && d2.equals("L")) || (d1.equals("L") && d2.equals("M*L/T2"))) RESULT = new ExprResult(v1 * v2, "J", "M*L2/T2", true);
+        else RESULT = new ExprResult(v1 * v2, l1.unit + "*" + l2.unit, d1 + "*" + d2, true);
+    }
+:}
+
+| expression:l1 DIV expression:l2
+{:
+    if (!l1.isValid || !l2.isValid) {
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else {
+        double v1 = l1.value * unitTable.get(l1.unit).toBase;
+        double v2 = l2.value * unitTable.get(l2.unit).toBase;
+        String d1 = l1.dimension, d2 = l2.dimension;
+        if (v2 == 0) {
+            System.out.println("Semantic Error: Division by zero.");
+            RESULT = new ExprResult(0, "", "UNKNOWN", false);
+        } else if (d1.equals("L") && d2.equals("T")) RESULT = new ExprResult(v1 / v2, "m/s", "L/T", true);
+        else if (d1.equals("L/T") && d2.equals("T")) RESULT = new ExprResult(v1 / v2, "m/s2", "L/T2", true);
+        else if (d1.equals("M") && d2.equals("L3")) RESULT = new ExprResult(v1 / v2, "kg/m3", "M/L3", true);
+        else if (d1.equals("M*L/T2") && d2.equals("L2")) RESULT = new ExprResult(v1 / v2, "Pa", "M/L*T2", true);
+        else if (d1.equals("M*L2/T2") && d2.equals("T")) RESULT = new ExprResult(v1 / v2, "W", "M*L2/T3", true);
+        else RESULT = new ExprResult(v1 / v2, l1.unit + "/" + l2.unit, d1 + "/" + d2, true);
+    }
+:}
+
+| expression:l1 MOD expression:l2    {: RESULT = l1; :}
+| expression:l1 POW expression:l2    {: RESULT = l1; :}
+
+| expression:l1 GT expression:l2
+{:
+    if (!l1.isValid || !l2.isValid || !l1.dimension.equals(l2.dimension)) {
+        System.out.println("Semantic Error: Cannot compare " + l1.dimension + " and " + l2.dimension);
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else {
+        double rVal = (l2.value * unitTable.get(l2.unit).toBase) / unitTable.get(l1.unit).toBase;
+        RESULT = new ExprResult(l1.value > rVal ? 1 : 0, "", "BOOL", true);
+    }
+:}
+
+| expression:l1 LT expression:l2
+{:
+    if (!l1.isValid || !l2.isValid || !l1.dimension.equals(l2.dimension)) {
+        System.out.println("Semantic Error: Cannot compare " + l1.dimension + " and " + l2.dimension);
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else {
+        double rVal = (l2.value * unitTable.get(l2.unit).toBase) / unitTable.get(l1.unit).toBase;
+        RESULT = new ExprResult(l1.value < rVal ? 1 : 0, "", "BOOL", true);
+    }
+:}
+
+| expression:l1 GTEQ expression:l2
+{:
+    if (!l1.isValid || !l2.isValid || !l1.dimension.equals(l2.dimension)) {
+        System.out.println("Semantic Error: Cannot compare " + l1.dimension + " and " + l2.dimension);
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else {
+        double rVal = (l2.value * unitTable.get(l2.unit).toBase) / unitTable.get(l1.unit).toBase;
+        RESULT = new ExprResult(l1.value >= rVal ? 1 : 0, "", "BOOL", true);
+    }
+:}
+
+| expression:l1 LTEQ expression:l2
+{:
+    if (!l1.isValid || !l2.isValid || !l1.dimension.equals(l2.dimension)) {
+        System.out.println("Semantic Error: Cannot compare " + l1.dimension + " and " + l2.dimension);
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else {
+        double rVal = (l2.value * unitTable.get(l2.unit).toBase) / unitTable.get(l1.unit).toBase;
+        RESULT = new ExprResult(l1.value <= rVal ? 1 : 0, "", "BOOL", true);
+    }
+:}
+
+| expression:l1 EQEQ expression:l2
+{:
+    if (!l1.isValid || !l2.isValid || !l1.dimension.equals(l2.dimension)) {
+        System.out.println("Semantic Error: Cannot compare " + l1.dimension + " and " + l2.dimension);
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else {
+        double rVal = (l2.value * unitTable.get(l2.unit).toBase) / unitTable.get(l1.unit).toBase;
+        RESULT = new ExprResult(l1.value == rVal ? 1 : 0, "", "BOOL", true);
+    }
+:}
+
+| expression:l1 NOTEQ expression:l2
+{:
+    if (!l1.isValid || !l2.isValid || !l1.dimension.equals(l2.dimension)) {
+        System.out.println("Semantic Error: Cannot compare " + l1.dimension + " and " + l2.dimension);
+        RESULT = new ExprResult(0, "", "UNKNOWN", false);
+    } else {
+        double rVal = (l2.value * unitTable.get(l2.unit).toBase) / unitTable.get(l1.unit).toBase;
+        RESULT = new ExprResult(l1.value != rVal ? 1 : 0, "", "BOOL", true);
+    }
+:}
+
+| expression:l1 AND expression:l2    {: RESULT = l1; :}
+| expression:l1 OR expression:l2     {: RESULT = l1; :}
+
+| MINUS expression:e                 {: RESULT = new ExprResult(-e.value, e.unit, e.dimension, e.isValid); :} %prec UMINUS
+| PLUS expression:e                  {: RESULT = e; :} %prec UMINUS
+| NOT expression:e                   {: RESULT = e; :}
+
+| INCR ID:id                         {: SymbolInfo s = symTable.get(id); if (s != null) { s.value += 1; RESULT = new ExprResult(s.value, s.unit, s.dimension, true); } else RESULT = new ExprResult(0, "", "UNKNOWN", false); :}
+| DECR ID:id                         {: SymbolInfo s = symTable.get(id); if (s != null) { s.value -= 1; RESULT = new ExprResult(s.value, s.unit, s.dimension, true); } else RESULT = new ExprResult(0, "", "UNKNOWN", false); :}
+| ID:id INCR                         {: SymbolInfo s = symTable.get(id); if (s != null) { RESULT = new ExprResult(s.value, s.unit, s.dimension, true); s.value += 1; } else RESULT = new ExprResult(0, "", "UNKNOWN", false); :}
+| ID:id DECR                         {: SymbolInfo s = symTable.get(id); if (s != null) { RESULT = new ExprResult(s.value, s.unit, s.dimension, true); s.value -= 1; } else RESULT = new ExprResult(0, "", "UNKNOWN", false); :}
+
+| expression:c QUESTION expression:t COLON expression:f {: RESULT = (c.value != 0) ? t : f; :} ;
+
+factor ::= quantity:q                        {: RESULT = q; :}
+         | ID:id
+         {:
+             if (!symTable.containsKey(id)) {
+                 System.out.println("Semantic Error: Undeclared variable '" + id + "'.");
+                 RESULT = new ExprResult(0, "", "UNKNOWN", false);
+             } else {
+                 SymbolInfo s = symTable.get(id);
+                 RESULT = new ExprResult(s.value, s.unit, s.dimension, true);
+             }
+         :}
+         | ID LPAREN arg_list RPAREN         {: RESULT = new ExprResult(0, "", "UNKNOWN", false); :}
+         | ID LPAREN RPAREN                  {: RESULT = new ExprResult(0, "", "UNKNOWN", false); :}
+         | LPAREN expression:e RPAREN        {: RESULT = e; :} ;
+
+quantity ::= NO:n UNIT:u
+{:
+    String dim = unitTable.containsKey(u) ? unitTable.get(u).dimension : "UNKNOWN";
+    RESULT = new ExprResult(Double.parseDouble(n), u, dim, true);
+:}
+| NO:n
+{:
+    RESULT = new ExprResult(Double.parseDouble(n), "", "SCALAR", true);
+:} ;

@@ -1,0 +1,25 @@
+// Declarations & Unit Addition/Subtraction
+length d1 = 2 km;
+length d2 = 500 m;
+show d1 + d2;
+show d1 + d2 in m;
+
+// Derived Units (MUL & DIV)
+area a = d1 * 5 ;
+show a;
+
+time t = 20 s;
+speed v = d2 / t;
+show v;
+
+// Temperature Conversion
+temperature temp = 25 C;
+show temp in K;
+show temp in F;
+
+// Convert (Permanent update in symTable)
+convert d1 to m;
+
+// Constant & Comparison
+const gravity = 9.8 m/s2;
+show d1 > d2;
